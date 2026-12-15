@@ -1,20 +1,28 @@
 import { Addon, AddonError } from "../../../../utils/addons";
-import { ConnectionContext } from "@solana/wallet-adapter-react";
 
-import { createElement } from "react";
-import { clusterApiUrl, Connection } from "@solana/web3.js";
-import { Adapter, WalletAdapterNetwork } from "@solana/wallet-adapter-base";
+import { createElement, Fragment } from "react";
+import { createSolanaRpc } from "@solana/kit";
+import { Adapter } from "@solana/wallet-adapter-base";
 import { SolanaConnect } from "solana-connect";
 import {
   getStorageKey,
   storePublicKeyInLocalStorage,
 } from "../../../../utils/helpers";
-import { RustSolanaTransaction } from "./codec";
+import {
+  decodeTransactionPayload,
+  encodeTransactionPayload,
+  inspectTransaction,
+  setRecentBlockhash,
+  TransactionPayload,
+} from "./codec";
+import { signWireTransaction } from "./signer";
 
 const SOLANA_WALLET_STORAGE_KEY = "txtx_solana_wallet";
 const NAMESPACE = "svm";
-const mainnet = WalletAdapterNetwork.Mainnet;
-const mainnetEndpoint = clusterApiUrl(mainnet);
+const MAINNET_ENDPOINT = "https://api.mainnet-beta.solana.com";
+
+const withoutTrailingSlash = (url: string) =>
+  url.endsWith("/") ? url.slice(0, -1) : url;
 
 const storeSelectedSolanaWallet = (wallet: Adapter | null) => {
   if (!wallet) {
@@ -26,7 +34,7 @@ const storeSelectedSolanaWallet = (wallet: Adapter | null) => {
 
 export default class SolanaAddon implements Addon {
   private solConnect: SolanaConnect;
-  private connection: Connection;
+  private rpcApiUrl: string;
 
   constructor(rpcApiUrl: string) {
     this.solConnect = new SolanaConnect();
@@ -38,15 +46,11 @@ export default class SolanaAddon implements Addon {
       this.solConnect.activeWallet = wallet;
       this.solConnect.getWallet()?.connect();
     }
-    this.connection = new Connection(rpcApiUrl);
+    this.rpcApiUrl = rpcApiUrl;
   }
 
   public injectProvider(inner: React.ReactNode): React.ReactElement {
-    const connectionProvider = createElement(ConnectionContext.Provider, {
-      children: inner,
-      value: { connection: this.connection },
-    });
-    return connectionProvider;
+    return createElement(Fragment, null, inner);
   }
 
   public connectWallet(): void {
@@ -127,48 +131,50 @@ export default class SolanaAddon implements Addon {
     if (!wallet) {
       return { error: "cannot get address; wallet not connected" };
     }
-    if ("signTransaction" in wallet) {
-      const rustTx = RustSolanaTransaction.from_hex(txHex);
 
-      const connection = this.connection;
+    let payload: TransactionPayload;
+    let version, isPartiallySigned;
+    try {
+      payload = decodeTransactionPayload(txHex);
+      ({ version, isPartiallySigned } = inspectTransaction(payload.wireBytes));
+    } catch (error) {
+      return { error: "Failed to decode transaction: " + error };
+    }
 
-      let recentBlockhash;
+    let unsignedTx = payload.wireBytes;
+    // If this transaction has already been partially signed, it has to keep the
+    // blockhash those signatures cover. If not, use one that was just fetched
+    // from the network to make sure it's as recent as possible.
+    if (!isPartiallySigned) {
       try {
-        recentBlockhash = await connection.getLatestBlockhash();
+        const { value } = await createSolanaRpc(this.rpcApiUrl)
+          .getLatestBlockhash()
+          .send();
+        unsignedTx = setRecentBlockhash(unsignedTx, value.blockhash);
       } catch (error) {
-        const normalizedMainnetEndpoint = mainnetEndpoint.endsWith("/")
-          ? mainnetEndpoint.slice(0, -1)
-          : mainnetEndpoint;
-
-        const normalizedRpcEndpoint = this.connection.rpcEndpoint.endsWith("/")
-          ? this.connection.rpcEndpoint.slice(0, -1)
-          : this.connection.rpcEndpoint;
-
-        if (normalizedRpcEndpoint === normalizedMainnetEndpoint) {
+        if (
+          withoutTrailingSlash(this.rpcApiUrl) ===
+          withoutTrailingSlash(MAINNET_ENDPOINT)
+        ) {
           return {
-            error: `Failed to get latest blockhash. The default RPC endpoint (${mainnetEndpoint}) does not allow requests from localhost. Configure your runbook manifest (txtx.yml) with an alternate RPC endpoint for mainnet deployments.`,
-          };
-        } else {
-          return {
-            error: "Failed to get latest blockhash; RPC error: " + error,
+            error: `Failed to get latest blockhash. The default RPC endpoint (${MAINNET_ENDPOINT}) does not allow requests from localhost. Configure your runbook manifest (txtx.yml) with an alternate RPC endpoint for mainnet deployments.`,
           };
         }
+        return {
+          error: "Failed to get latest blockhash; RPC error: " + error,
+        };
       }
-      let unsignedTx = rustTx.toTransaction(recentBlockhash);
-
-      let signed;
-      try {
-        signed = await wallet.signTransaction(unsignedTx);
-      } catch (error) {
-        return { error: "Failed to sign transaction: " + error };
-      }
-
-      const signedRustTx = RustSolanaTransaction.fromTransaction(signed);
-      return signedRustTx.toHex();
     }
-    return {
-      error: `signTransaction not implemented by ${wallet.name} wallet`,
-    };
+
+    const signed = await signWireTransaction(wallet, unsignedTx, version);
+    if ("error" in signed) {
+      return signed;
+    }
+    try {
+      return encodeTransactionPayload(signed, payload.encoding);
+    } catch (error) {
+      return { error: "Failed to encode signed transaction: " + error };
+    }
   }
 
   public sendTransaction(
