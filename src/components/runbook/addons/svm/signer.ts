@@ -19,18 +19,23 @@ export type ConnectedWallet = {
   };
 };
 
-/**
- * Asks the wallet to sign a wire-format transaction of the given version and
- * returns the signed wire-format transaction.
- *
- * Returns an error, without prompting the user, if the wallet cannot sign
- * transactions of that version or has no connected account.
- */
-export async function signWireTransaction(
-  wallet: ConnectedWallet,
+/** Signs a wire-format transaction and returns the signed wire-format transaction. */
+export type WireTransactionSigner = (
   wireBytes: Uint8Array,
+) => Promise<Uint8Array | AddonError>;
+
+/**
+ * Returns a function that asks the wallet to sign wire-format transactions of
+ * the given version.
+ *
+ * Returns an error instead if the wallet cannot sign transactions of that
+ * version or has no connected account. The wallet is not prompted until the
+ * returned function is called.
+ */
+export function getWireTransactionSigner(
+  wallet: ConnectedWallet,
   version: TransactionVersion,
-): Promise<Uint8Array | AddonError> {
+): WireTransactionSigner | AddonError {
   const features: Partial<SolanaSignTransactionFeature> | undefined =
     wallet.wallet?.features;
   const feature = features?.[SolanaSignTransaction];
@@ -55,15 +60,17 @@ export async function signWireTransaction(
     return { error: `${wallet.name} wallet has no account that can sign` };
   }
 
-  try {
-    const [output] = await feature.signTransaction({
-      account,
-      transaction: wireBytes,
-    });
-    return output.signedTransaction;
-  } catch (error) {
-    return { error: "Failed to sign transaction: " + error };
-  }
+  return async (wireBytes) => {
+    try {
+      const [output] = await feature.signTransaction({
+        account,
+        transaction: wireBytes,
+      });
+      return output.signedTransaction;
+    } catch (error) {
+      return { error: "Failed to sign transaction: " + error };
+    }
+  };
 }
 
 function describeVersion(version: TransactionVersion): string {

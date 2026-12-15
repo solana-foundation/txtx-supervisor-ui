@@ -15,7 +15,7 @@ import {
   setRecentBlockhash,
   TransactionPayload,
 } from "./codec";
-import { signWireTransaction } from "./signer";
+import { getWireTransactionSigner } from "./signer";
 
 const SOLANA_WALLET_STORAGE_KEY = "txtx_solana_wallet";
 const NAMESPACE = "svm";
@@ -141,6 +141,13 @@ export default class SolanaAddon implements Addon {
       return { error: "Failed to decode transaction: " + error };
     }
 
+    // Resolved before the blockhash request so that a wallet that cannot sign
+    // this transaction is reported as such, whatever the state of the RPC.
+    const sign = getWireTransactionSigner(wallet, version);
+    if ("error" in sign) {
+      return sign;
+    }
+
     let unsignedTx = payload.wireBytes;
     // If this transaction has already been partially signed, it has to keep the
     // blockhash those signatures cover. If not, use one that was just fetched
@@ -166,7 +173,7 @@ export default class SolanaAddon implements Addon {
       }
     }
 
-    const signed = await signWireTransaction(wallet, unsignedTx, version);
+    const signed = await sign(unsignedTx);
     if ("error" in signed) {
       return signed;
     }

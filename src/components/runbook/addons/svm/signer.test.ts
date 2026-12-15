@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ConnectedWallet, signWireTransaction } from "./signer";
+import { ConnectedWallet, getWireTransactionSigner } from "./signer";
 
 const ADDRESS = "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB";
 
@@ -30,12 +30,12 @@ function connectedWallet(
   };
 }
 
-describe("signWireTransaction", () => {
+describe("getWireTransactionSigner", () => {
   it("rejects a v1 transaction without prompting when the wallet lacks v1 support", async () => {
     const signTransaction = vi.fn();
     const wallet = connectedWallet(["legacy", 0], signTransaction);
 
-    const result = await signWireTransaction(wallet, new Uint8Array([1]), 1);
+    const result = getWireTransactionSigner(wallet, 1);
 
     expect(result).toEqual({
       error:
@@ -50,7 +50,9 @@ describe("signWireTransaction", () => {
     const wallet = connectedWallet(["legacy", 0, 1], signTransaction);
     const transaction = new Uint8Array([1]);
 
-    const result = await signWireTransaction(wallet, transaction, 1);
+    const sign = getWireTransactionSigner(wallet, 1);
+    if ("error" in sign) throw new Error(sign.error);
+    const result = await sign(transaction);
 
     expect(result).toBe(signedTransaction);
     expect(signTransaction).toHaveBeenCalledWith({
@@ -65,7 +67,9 @@ describe("signWireTransaction", () => {
       .mockRejectedValue(new Error("User rejected"));
     const wallet = connectedWallet(["legacy", 0, 1], signTransaction);
 
-    const result = await signWireTransaction(wallet, new Uint8Array([1]), 1);
+    const sign = getWireTransactionSigner(wallet, 1);
+    if ("error" in sign) throw new Error(sign.error);
+    const result = await sign(new Uint8Array([1]));
 
     expect(result).toEqual({
       error: "Failed to sign transaction: Error: User rejected",
