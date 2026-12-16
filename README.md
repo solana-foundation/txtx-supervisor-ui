@@ -21,7 +21,3 @@ npm test
 npm run test:coverage
 npm run build
 ```
-
-## Third-Party Notices
-
-Portions © 2025 Reown, Inc. All Rights Reserved.

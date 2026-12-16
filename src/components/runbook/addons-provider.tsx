@@ -18,14 +18,9 @@ interface AddonModule {
 
 interface AddonRegistration {
   load: () => Promise<AddonModule>;
-  requiredEnv?: string[];
 }
 
 const ADDONS: Record<string, AddonRegistration> = {
-  evm: {
-    load: () => import("./addons/evm/index"),
-    requiredEnv: ["WALLETCONNECT_PROJECT_ID"],
-  },
   svm: {
     load: () => import("./addons/svm/index"),
   },
@@ -49,16 +44,6 @@ export default function AddonsProvider({ children }: AddonsProviderProps) {
       for (const { addonName, rpcApiUrl } of addonData) {
         const addonRegistration = ADDONS[addonName];
         if (!addonRegistration) {
-          continue;
-        }
-
-        const missingEnv = (addonRegistration.requiredEnv ?? []).filter(
-          (envName) => !process.env[envName],
-        );
-        if (missingEnv.length > 0) {
-          console.warn(
-            `Skipping addon "${addonName}" because required environment variables are missing: ${missingEnv.join(", ")}`,
-          );
           continue;
         }
 
