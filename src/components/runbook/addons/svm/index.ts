@@ -2,8 +2,7 @@ import { Addon, AddonError } from "../../../../utils/addons";
 
 import { createElement, Fragment } from "react";
 import { createSolanaRpc } from "@solana/kit";
-import { Adapter } from "@solana/wallet-adapter-base";
-import { SolanaConnect } from "solana-connect";
+import { getWallets } from "@wallet-standard/app";
 import {
   getStorageKey,
   storePublicKeyInLocalStorage,
@@ -16,83 +15,60 @@ import {
   TransactionPayload,
 } from "./codec";
 import { getWireTransactionSigner } from "./signer";
+import { SolanaWalletPicker } from "./wallet-picker";
+import { SolanaWalletStore } from "./wallet-store";
 
-const SOLANA_WALLET_STORAGE_KEY = "txtx_solana_wallet";
 const NAMESPACE = "svm";
 const MAINNET_ENDPOINT = "https://api.mainnet-beta.solana.com";
 
 const withoutTrailingSlash = (url: string) =>
   url.endsWith("/") ? url.slice(0, -1) : url;
 
-const storeSelectedSolanaWallet = (wallet: Adapter | null) => {
-  if (!wallet) {
-    localStorage.removeItem(SOLANA_WALLET_STORAGE_KEY);
-  } else {
-    localStorage.setItem(SOLANA_WALLET_STORAGE_KEY, wallet.name);
-  }
-};
-
 export default class SolanaAddon implements Addon {
-  private solConnect: SolanaConnect;
+  private wallets: SolanaWalletStore;
   private rpcApiUrl: string;
 
   constructor(rpcApiUrl: string) {
-    this.solConnect = new SolanaConnect();
-
-    this.solConnect.onWalletChange(storeSelectedSolanaWallet);
-
-    let wallet = localStorage.getItem(SOLANA_WALLET_STORAGE_KEY);
-    if (wallet) {
-      this.solConnect.activeWallet = wallet;
-      this.solConnect.getWallet()?.connect();
-    }
+    this.wallets = new SolanaWalletStore(getWallets(), localStorage);
     this.rpcApiUrl = rpcApiUrl;
   }
 
   public injectProvider(inner: React.ReactNode): React.ReactElement {
-    return createElement(Fragment, null, inner);
+    return createElement(
+      Fragment,
+      null,
+      inner,
+      createElement(SolanaWalletPicker, { store: this.wallets }),
+    );
+  }
+
+  public subscribe(listener: () => void): () => void {
+    return this.wallets.subscribe(listener);
   }
 
   public connectWallet(): void {
-    const wallet = this.solConnect.getWallet();
-
-    if (wallet) {
-      if (wallet.connected) {
-        return;
-      }
+    if (this.wallets.getState().connection) {
+      return;
     }
-    this.solConnect.openMenu();
+    this.wallets.openPicker();
   }
 
   public disconnectWallet(): void {
-    this.solConnect.getWallet()?.disconnect();
+    this.wallets.disconnect().catch((error) => {
+      console.error("Failed to disconnect Solana wallet", error);
+    });
   }
 
   public isWalletConnected(): boolean {
-    const isConnected = this.solConnect.getWallet()?.connected ?? false;
-    if (isConnected) {
-      return isConnected;
-    }
-    this.solConnect.getWallet()?.connect();
-    return this.solConnect.getWallet()?.connected ?? false;
+    return this.wallets.getState().connection !== null;
   }
 
   public getAddress(networkId: string): string | AddonError {
-    let wallet = this.solConnect.getWallet();
-    if (!wallet) {
+    const connection = this.wallets.getState().connection;
+    if (!connection) {
       return { error: "cannot get address; wallet not connected" };
     }
-    let pubKey = wallet.publicKey?.toString();
-    if (!pubKey) {
-      wallet.connect();
-      wallet = this.solConnect.getWallet();
-      pubKey = wallet?.publicKey?.toString();
-      if (!pubKey) {
-        return { error: "cannot get address; wallet had not public key" };
-      }
-    }
-
-    return pubKey;
+    return connection.account.address;
   }
 
   public async getPublicKey(
@@ -100,16 +76,12 @@ export default class SolanaAddon implements Addon {
     address: string,
     message: string,
   ): Promise<string | AddonError> {
-    const wallet = this.solConnect.getWallet();
-
-    if (!wallet) {
+    const connection = this.wallets.getState().connection;
+    if (!connection) {
       return { error: "cannot get address; wallet not connected" };
     }
-    const pubKey = wallet.publicKey?.toString();
-    if (!pubKey) {
-      return { error: "wallet had not public key" };
-    }
-
+    // A Solana address is the base58-encoded public key.
+    const pubKey = connection.account.address;
     storePublicKeyInLocalStorage(getStorageKey(NAMESPACE), address, pubKey);
     return pubKey;
   }
@@ -127,8 +99,8 @@ export default class SolanaAddon implements Addon {
     signerAddress: string,
     networkId: string,
   ): Promise<string | AddonError> {
-    const wallet = this.solConnect.getWallet();
-    if (!wallet) {
+    const connection = this.wallets.getState().connection;
+    if (!connection) {
       return { error: "cannot get address; wallet not connected" };
     }
 
@@ -143,7 +115,7 @@ export default class SolanaAddon implements Addon {
 
     // Resolved before the blockhash request so that a wallet that cannot sign
     // this transaction is reported as such, whatever the state of the RPC.
-    const sign = getWireTransactionSigner(wallet, version);
+    const sign = getWireTransactionSigner(connection, version);
     if ("error" in sign) {
       return sign;
     }

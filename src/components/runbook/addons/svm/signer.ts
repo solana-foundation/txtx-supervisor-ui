@@ -2,21 +2,14 @@ import type { TransactionVersion } from "@solana/kit";
 import {
   SolanaSignTransaction,
   type SolanaSignTransactionFeature,
-  type SolanaSignTransactionInput,
 } from "@solana/wallet-standard-features";
+import type { Wallet, WalletAccount } from "@wallet-standard/base";
 import type { AddonError } from "../../../../utils/addons";
 
-/**
- * The parts of a connected wallet adapter used to sign: its name, its public
- * key, and, for Wallet Standard wallets, the wallet it wraps.
- */
+/** A Wallet Standard wallet and the account of it that the user connected. */
 export type ConnectedWallet = {
-  name: string;
-  publicKey: { toBase58(): string } | null;
-  wallet?: {
-    accounts: readonly SolanaSignTransactionInput["account"][];
-    features: object;
-  };
+  wallet: Pick<Wallet, "name" | "features">;
+  account: WalletAccount;
 };
 
 /** Signs a wire-format transaction and returns the signed wire-format transaction. */
@@ -28,17 +21,16 @@ export type WireTransactionSigner = (
  * Returns a function that asks the wallet to sign wire-format transactions of
  * the given version.
  *
- * Returns an error instead if the wallet cannot sign transactions of that
- * version or has no connected account. The wallet is not prompted until the
- * returned function is called.
+ * Returns an error instead if the wallet or the connected account cannot sign
+ * transactions of that version. The wallet is not prompted until the returned
+ * function is called.
  */
 export function getWireTransactionSigner(
-  wallet: ConnectedWallet,
+  { wallet, account }: ConnectedWallet,
   version: TransactionVersion,
 ): WireTransactionSigner | AddonError {
-  const features: Partial<SolanaSignTransactionFeature> | undefined =
-    wallet.wallet?.features;
-  const feature = features?.[SolanaSignTransaction];
+  const features: Partial<SolanaSignTransactionFeature> = wallet.features;
+  const feature = features[SolanaSignTransaction];
   if (!feature) {
     return {
       error: `signTransaction not implemented by ${wallet.name} wallet`,
@@ -50,14 +42,10 @@ export function getWireTransactionSigner(
     };
   }
 
-  const address = wallet.publicKey?.toBase58();
-  const account = wallet.wallet?.accounts.find(
-    (account) =>
-      account.address === address &&
-      account.features.includes(SolanaSignTransaction),
-  );
-  if (!account) {
-    return { error: `${wallet.name} wallet has no account that can sign` };
+  if (!account.features.includes(SolanaSignTransaction)) {
+    return {
+      error: `${wallet.name} wallet cannot sign with account ${account.address}`,
+    };
   }
 
   return async (wireBytes) => {

@@ -9,6 +9,7 @@ import { Button } from "../ui";
 import { UPDATE_ACTION_ITEM } from "../../utils/queries";
 import { useMutation } from "@apollo/client/react";
 import addonManager from "../../utils/addons-initializer";
+import useAddonWalletState from "../../hooks/useAddonWalletState";
 import classNames from "../ui/class-names";
 import { CheckIcon } from "@heroicons/react/20/solid";
 import { useAppDispatch } from "../../hooks";
@@ -29,6 +30,7 @@ export function ProvideSignedTransactionAction({
 }: ProvideSignedTransactionAction) {
   const { id, actionStatus, actionType } = actionItem;
   const [updateActionItem, {}] = useMutation(UPDATE_ACTION_ITEM);
+  useAddonWalletState();
   const dispatch = useAppDispatch();
 
   if (actionType.type !== "ProvideSignedTransaction") {

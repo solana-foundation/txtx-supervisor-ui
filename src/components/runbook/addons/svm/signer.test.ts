@@ -8,17 +8,8 @@ function connectedWallet(
   signTransaction = vi.fn(),
 ): ConnectedWallet {
   return {
-    name: "Test",
-    publicKey: { toBase58: () => ADDRESS },
     wallet: {
-      accounts: [
-        {
-          address: ADDRESS,
-          publicKey: new Uint8Array(32),
-          chains: ["solana:mainnet"],
-          features: ["solana:signTransaction"],
-        },
-      ],
+      name: "Test",
       features: {
         "solana:signTransaction": {
           version: "1.0.0",
@@ -26,6 +17,12 @@ function connectedWallet(
           signTransaction,
         },
       },
+    },
+    account: {
+      address: ADDRESS,
+      publicKey: new Uint8Array(32),
+      chains: ["solana:mainnet"],
+      features: ["solana:signTransaction"],
     },
   };
 }
@@ -56,7 +53,7 @@ describe("getWireTransactionSigner", () => {
 
     expect(result).toBe(signedTransaction);
     expect(signTransaction).toHaveBeenCalledWith({
-      account: wallet.wallet?.accounts[0],
+      account: wallet.account,
       transaction,
     });
   });

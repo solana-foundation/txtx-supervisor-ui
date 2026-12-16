@@ -13,6 +13,7 @@ import {
   getStorageKey,
 } from "../../utils/helpers";
 import addonManager from "../../utils/addons-initializer";
+import useAddonWalletState from "../../hooks/useAddonWalletState";
 
 export interface ProvidePublicKeyAction {
   actionItem: ActionItemRequest;
@@ -27,6 +28,7 @@ export function ProvidePublicKeyAction({
   isCurrent,
 }: ProvidePublicKeyAction) {
   const [updateActionItem, {}] = useMutation(UPDATE_ACTION_ITEM);
+  useAddonWalletState();
   const { id, actionStatus, actionType } = actionItem;
 
   if (actionType.type !== "ProvidePublicKey") {

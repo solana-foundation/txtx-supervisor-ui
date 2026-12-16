@@ -36,6 +36,8 @@ const PH_SEND_TRANSACTION = "send_transaction";
 export type AddonAndNetwork = { addon: Addon; networks: string[] };
 export class AddonManager {
   public addons: { [namespace: string]: AddonAndNetwork } = {};
+  private walletStateVersion = 0;
+  private walletStateListeners = new Set<() => void>();
 
   private getAddonAndNetworks(
     namespace: string,
@@ -52,7 +54,24 @@ export class AddonManager {
     }
 
     this.addons[namespace] = { addon, networks: [] };
+    addon.subscribe?.(() => {
+      this.walletStateVersion++;
+      this.walletStateListeners.forEach((listener) => listener());
+    });
   }
+
+  /**
+   * Calls `listener` whenever a registered addon reports a wallet change, such
+   * as a connection, disconnection, or account switch. Returns a function that
+   * stops the calls.
+   */
+  public subscribeToWalletState = (listener: () => void): (() => void) => {
+    this.walletStateListeners.add(listener);
+    return () => this.walletStateListeners.delete(listener);
+  };
+
+  /** Returns a number that changes after every wallet change reported by an addon. */
+  public getWalletStateVersion = (): number => this.walletStateVersion;
 
   public injectProvider(
     namespace: string,
@@ -251,6 +270,12 @@ export type ConnectedWalletInfo = string;
 export type ConnectWalletFunction = () => void;
 export type AddonError = { error: string };
 export abstract class Addon {
+  /**
+   * Calls `listener` whenever the addon's wallet connection changes. Returns a
+   * function that stops the calls.
+   */
+  public subscribe?(listener: () => void): () => void;
+
   public abstract injectProvider(
     inner: React.ReactNode,
   ): React.ReactElement;
