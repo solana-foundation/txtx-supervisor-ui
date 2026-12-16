@@ -13,8 +13,7 @@ function account(address: string): WalletAccount {
 }
 
 function fakeWallet(name: string, accounts: WalletAccount[]) {
-  let onChange: ((props: { accounts?: WalletAccount[] }) => void) | null =
-    null;
+  let onChange: ((props: { accounts?: WalletAccount[] }) => void) | null = null;
   const connect = vi.fn().mockResolvedValue({ accounts });
   const disconnect = vi.fn().mockResolvedValue(undefined);
   const wallet: Wallet = {
@@ -121,6 +120,49 @@ describe("SolanaWalletStore", () => {
       pickerOpen: true,
       connectError: "Failed to connect Phantom: Error: User rejected",
     });
+    expect(storage.getItem("txtx_solana_wallet")).toBeNull();
+  });
+
+  it("keeps the latest wallet choice when an earlier choice answers later", async () => {
+    const slow = fakeWallet("Slow", [account("A")]);
+    let answerSlow!: (value: { accounts: WalletAccount[] }) => void;
+    slow.connect.mockReturnValue(
+      new Promise((resolve) => (answerSlow = resolve)),
+    );
+    const fast = fakeWallet("Fast", [account("B")]);
+    const storage = memoryStorage();
+    const store = new SolanaWalletStore(
+      fakeRegistry([slow.wallet, fast.wallet]).registry,
+      storage,
+    );
+
+    const slowConnect = store.connect(slow.wallet);
+    await store.connect(fast.wallet);
+    answerSlow({ accounts: [account("A")] });
+    await slowConnect;
+
+    expect(store.getState().connection?.wallet).toBe(fast.wallet);
+    expect(storage.getItem("txtx_solana_wallet")).toBe("Fast");
+  });
+
+  it("stays disconnected when a pending connection answers after disconnect", async () => {
+    const phantom = fakeWallet("Phantom", [account("A")]);
+    let answer!: (value: { accounts: WalletAccount[] }) => void;
+    phantom.connect.mockReturnValue(
+      new Promise((resolve) => (answer = resolve)),
+    );
+    const storage = memoryStorage();
+    const store = new SolanaWalletStore(
+      fakeRegistry([phantom.wallet]).registry,
+      storage,
+    );
+
+    const pending = store.connect(phantom.wallet);
+    await store.disconnect();
+    answer({ accounts: [account("A")] });
+    await pending;
+
+    expect(store.getState().connection).toBeNull();
     expect(storage.getItem("txtx_solana_wallet")).toBeNull();
   });
 

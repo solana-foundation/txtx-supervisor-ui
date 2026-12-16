@@ -46,6 +46,9 @@ export class SolanaWalletStore {
   private state: SolanaWalletState;
   private listeners = new Set<() => void>();
   private stopWatchingConnectedWallet: (() => void) | null = null;
+  // Bumped by every connect and disconnect so a wallet that answers late
+  // cannot override the user's latest choice.
+  private attempt = 0;
 
   constructor(
     private registry: Wallets,
@@ -96,10 +99,14 @@ export class SolanaWalletStore {
   /**
    * Asks `wallet` to connect and selects its first Solana account. Closes the
    * picker on success; on failure, keeps it open and sets `connectError`.
+   * Does nothing once the wallet answers if `connect` or `disconnect` was
+   * called again in the meantime.
    */
   async connect(wallet: Wallet): Promise<void> {
+    const attempt = ++this.attempt;
     try {
       const accounts = await this.requestAccounts(wallet, false);
+      if (attempt !== this.attempt) return;
       const account = accounts.find(isSolanaAccount);
       if (!account) {
         this.setState({
@@ -111,6 +118,7 @@ export class SolanaWalletStore {
       this.storage.setItem(SELECTED_WALLET_STORAGE_KEY, wallet.name);
       this.setState({ pickerOpen: false, connectError: null });
     } catch (error) {
+      if (attempt !== this.attempt) return;
       this.setState({
         connectError: `Failed to connect ${wallet.name}: ${error}`,
       });
@@ -119,6 +127,7 @@ export class SolanaWalletStore {
 
   /** Disconnects the connected wallet and forgets it. */
   async disconnect(): Promise<void> {
+    this.attempt++;
     const wallet = this.state.connection?.wallet;
     this.storage.removeItem(SELECTED_WALLET_STORAGE_KEY);
     this.clearConnection();
@@ -133,11 +142,12 @@ export class SolanaWalletStore {
     ) {
       return;
     }
+    const attempt = this.attempt;
     try {
       const account = (await this.requestAccounts(wallet, true)).find(
         isSolanaAccount,
       );
-      if (account && !this.state.connection) {
+      if (account && attempt === this.attempt && !this.state.connection) {
         this.setConnection(wallet, account);
       }
     } catch {
